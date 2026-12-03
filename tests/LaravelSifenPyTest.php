@@ -16,6 +16,7 @@ use DazzaDev\SifenPy\Exceptions\ClientException;
 use DazzaDev\SifenPy\Results\BatchResult;
 use DazzaDev\SifenPy\Results\DocumentResult;
 use DazzaDev\SifenSender\Responses\BatchResponse;
+use DazzaDev\SifenSender\Transport\Transport;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
@@ -191,8 +192,20 @@ class LaravelSifenPyTest extends TestCase
         $this->assertSame(2, $company->sifenDocuments()->count());
         $this->assertSame(1, $company->sifenBatches()->count());
 
-        $this->expectException(ClientException::class);
+        try {
+            (new CheckBatchJob($batch->id))->handle();
+            $this->fail('The issuer client has no certificate.');
+        } catch (ClientException) {
+            $this->assertSame(SifenBatch::RECEIVED, $batch->refresh()->status);
+        }
+
+        $transport = new FakeTransport([self::batchResult('0362')]);
+        $this->app->instance(Transport::class, $transport);
+
         (new CheckBatchJob($batch->id))->handle();
+
+        $this->assertSame(SifenBatch::DONE, $batch->refresh()->status);
+        $this->assertCount(1, $transport->requests);
     }
 
     public function test_issuer_client_uses_its_csc_environment(): void

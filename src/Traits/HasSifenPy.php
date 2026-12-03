@@ -9,6 +9,7 @@ use DazzaDev\LaravelSifenPy\Models\SifenDocument;
 use DazzaDev\LaravelSifenPy\Models\SifenEvent;
 use DazzaDev\LaravelSifenPy\Models\SifenStamp;
 use DazzaDev\SifenPy\Client;
+use DazzaDev\SifenSender\Transport\Transport;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\Storage;
 
@@ -78,7 +79,7 @@ trait HasSifenPy
     }
 
     /**
-     * Build a client with the issuer's latest certificate and CSC; the CSC sets the environment.
+     * Build a client with the issuer's latest certificate and CSC; the CSC sets the environment and a Transport bound in the container replaces cURL.
      */
     public function sifenClient(): Client
     {
@@ -98,6 +99,10 @@ trait HasSifenPy
 
         if (config('laravel-sifen-py.path')) {
             $client->setFilePath(config('laravel-sifen-py.path'));
+        }
+
+        if (app()->bound(Transport::class)) {
+            $client->setTransport(app(Transport::class));
         }
 
         return $client;

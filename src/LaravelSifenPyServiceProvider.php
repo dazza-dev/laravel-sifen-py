@@ -5,6 +5,7 @@ namespace DazzaDev\LaravelSifenPy;
 use DazzaDev\LaravelSifenPy\Commands\SifenPyInstallCommand;
 use DazzaDev\LaravelSifenPy\Jobs\ExpiryWatchJob;
 use DazzaDev\SifenPy\Client;
+use DazzaDev\SifenSender\Transport\Transport;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 
@@ -33,6 +34,10 @@ class LaravelSifenPyServiceProvider extends ServiceProvider
 
             if (config('laravel-sifen-py.path')) {
                 $client->setFilePath(config('laravel-sifen-py.path'));
+            }
+
+            if ($this->app->bound(Transport::class)) {
+                $client->setTransport($this->app->make(Transport::class));
             }
 
             return $client;

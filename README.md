@@ -141,6 +141,12 @@ $batch = SifenBatch::fromResult('invoice', $client->sendBatch('invoice', $docume
 
 `CheckBatchJob` consulta cada lote con el cliente de su emisor, así funciona fuera de una request.
 
+Para cambiar cómo se llama a SIFEN (un proxy, un transporte falso en tests), registra una implementación de `DazzaDev\SifenSender\Transport\Transport` en el contenedor; el cliente de la facade y el de cada emisor la usan en lugar de cURL:
+
+```php
+$this->app->instance(Transport::class, new MiTransporte);
+```
+
 ### Avisos diarios
 
 Con `SIFEN_EXPIRY_WATCH_MAIL` configurado, el paquete programa `ExpiryWatchJob` cada día a `SIFEN_EXPIRY_WATCH_AT` (necesita el scheduler: `php artisan schedule:work` o el cron de `schedule:run`). Manda un correo si hay:
