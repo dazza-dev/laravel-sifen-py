@@ -16,4 +16,11 @@ return [
         'delay' => env('SIFEN_BATCH_CHECK_DELAY', 600),
         'attempts' => env('SIFEN_BATCH_CHECK_ATTEMPTS', 18),
     ],
+    'expiry_watch' => [
+        'mail' => env('SIFEN_EXPIRY_WATCH_MAIL'),
+        'at' => env('SIFEN_EXPIRY_WATCH_AT', '07:00'),
+        'certificate_days' => env('SIFEN_EXPIRY_WATCH_CERTIFICATE_DAYS', 30),
+        'unsent_hours' => env('SIFEN_EXPIRY_WATCH_UNSENT_HOURS', 48),
+        'rejected_days' => env('SIFEN_EXPIRY_WATCH_REJECTED_DAYS', 30),
+    ],
 ];

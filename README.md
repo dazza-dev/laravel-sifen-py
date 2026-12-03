@@ -64,6 +64,11 @@ SIFEN_CERTIFICATE_DISK=local # disco de los .p12 de sifen_certificates (usar uno
 SIFEN_PATH=ruta_donde_se_guardaran_los_archivos
 SIFEN_BATCH_CHECK_DELAY=600 # segundos entre consultas de un lote
 SIFEN_BATCH_CHECK_ATTEMPTS=18 # consultas máximas por lote
+SIFEN_EXPIRY_WATCH_MAIL=a@empresa.com,b@empresa.com # correos de los avisos diarios (sin correo no se programan)
+SIFEN_EXPIRY_WATCH_AT=07:00 # hora del aviso
+SIFEN_EXPIRY_WATCH_CERTIFICATE_DAYS=30 # avisar certificados que vencen en estos días
+SIFEN_EXPIRY_WATCH_UNSENT_HOURS=48 # avisar documentos firmados y no enviados tras estas horas
+SIFEN_EXPIRY_WATCH_REJECTED_DAYS=30 # avisar números rechazados en estos últimos días
 ```
 
 ## Ejemplos
@@ -135,6 +140,20 @@ $batch = SifenBatch::fromResult('invoice', $client->sendBatch('invoice', $docume
 ```
 
 `CheckBatchJob` consulta cada lote con el cliente de su emisor, así funciona fuera de una request.
+
+### Avisos diarios
+
+Con `SIFEN_EXPIRY_WATCH_MAIL` configurado, el paquete programa `ExpiryWatchJob` cada día a `SIFEN_EXPIRY_WATCH_AT` (necesita el scheduler: `php artisan schedule:work` o el cron de `schedule:run`). Manda un correo si hay:
+
+- Certificados (el último de cada emisor) que vencen en los próximos 30 días.
+- Documentos firmados (`generated`) sin enviar después de 48 horas; SIFEN los acepta hasta 72 horas después de firmados.
+- Números rechazados en los últimos 30 días sin otro documento del mismo tipo y número: hay que reenviarlos corregidos o inutilizarlos.
+
+```php
+use DazzaDev\LaravelSifenPy\Jobs\ExpiryWatchJob;
+
+(new ExpiryWatchJob)->warnings(); // los mismos avisos, sin mandar el correo
+```
 
 ### Catálogos
 

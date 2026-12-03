@@ -3,7 +3,9 @@
 namespace DazzaDev\LaravelSifenPy;
 
 use DazzaDev\LaravelSifenPy\Commands\SifenPyInstallCommand;
+use DazzaDev\LaravelSifenPy\Jobs\ExpiryWatchJob;
 use DazzaDev\SifenPy\Client;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 
 class LaravelSifenPyServiceProvider extends ServiceProvider
@@ -56,6 +58,12 @@ class LaravelSifenPyServiceProvider extends ServiceProvider
         $this->commands([
             SifenPyInstallCommand::class,
         ]);
+
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+            if (config('laravel-sifen-py.expiry_watch.mail')) {
+                $schedule->job(new ExpiryWatchJob)->dailyAt((string) config('laravel-sifen-py.expiry_watch.at'));
+            }
+        });
     }
 
     /**

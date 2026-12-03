@@ -4,17 +4,22 @@ namespace DazzaDev\LaravelSifenPy\Tests;
 
 use DazzaDev\LaravelSifenPy\Facades\LaravelSifenPy;
 use DazzaDev\LaravelSifenPy\Jobs\CheckBatchJob;
+use DazzaDev\LaravelSifenPy\Jobs\ExpiryWatchJob;
 use DazzaDev\LaravelSifenPy\Models\SifenBatch;
 use DazzaDev\LaravelSifenPy\Models\SifenCsc;
 use DazzaDev\LaravelSifenPy\Models\SifenDocument;
 use DazzaDev\LaravelSifenPy\Models\SifenListing;
 use DazzaDev\LaravelSifenPy\Models\SifenStamp;
+use DazzaDev\LaravelSifenPy\Notifications\ExpiryWarnings;
 use DazzaDev\LaravelSifenPy\Rules\ExistsInListings;
 use DazzaDev\SifenPy\Exceptions\ClientException;
 use DazzaDev\SifenPy\Results\BatchResult;
 use DazzaDev\SifenPy\Results\DocumentResult;
 use DazzaDev\SifenSender\Responses\BatchResponse;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Validator;
 
@@ -202,6 +207,68 @@ class LaravelSifenPyTest extends TestCase
         $this->assertNotSame(LaravelSifenPy::getClient(), $company->sifenClient());
         $this->assertFalse((new \ReflectionProperty($company->sifenClient(), 'environment'))->getValue($company->sifenClient())->isTest());
         $this->assertSame(1, $company->sifenStamps()->count());
+    }
+
+    public function test_expiry_watch_mails_the_pending_warnings(): void
+    {
+        Notification::fake();
+        config(['laravel-sifen-py.expiry_watch.mail' => 'a@example.com, b@example.com']);
+
+        $renewed = Company::query()->create(['name' => 'Renovada']);
+        $renewed->sifenCertificates()->create(['path' => 'old.p12', 'password' => 'x', 'expiration_date' => now()->addDays(10)]);
+        $renewed->sifenCertificates()->create(['path' => 'new.p12', 'password' => 'x', 'expiration_date' => now()->addYear()]);
+        $expiring = Company::query()->create(['name' => 'Por vencer']);
+        $expiring->sifenCertificates()->create(['path' => 'a.p12', 'password' => 'x', 'expiration_date' => now()->addDays(5)]);
+
+        self::document(1, '001-001-0000001', SifenDocument::GENERATED, $expiring, now()->subHours(50));
+        self::document(2, '001-001-0000002', SifenDocument::GENERATED, $expiring, now()->subHour());
+        self::document(3, '001-001-0000003', SifenDocument::REJECTED, $expiring, now()->subDay());
+        self::document(4, '001-001-0000004', SifenDocument::REJECTED, $expiring, now()->subDay());
+        self::document(5, '001-001-0000004', SifenDocument::APPROVED, $expiring, now());
+        self::document(6, '001-001-0000005', SifenDocument::REJECTED, null, now()->subDays(40));
+
+        (new ExpiryWatchJob)->handle();
+
+        Notification::assertSentOnDemand(ExpiryWarnings::class, function (ExpiryWarnings $notification, array $channels, AnonymousNotifiable $notifiable) {
+            $this->assertSame(['a@example.com', 'b@example.com'], $notifiable->routes['mail']);
+            $this->assertCount(3, $notification->warnings);
+            $this->assertStringContainsString('Por vencer', $notification->warnings[0]);
+            $this->assertStringContainsString('001-001-0000001', $notification->warnings[1]);
+            $this->assertStringContainsString('001-001-0000003', $notification->warnings[2]);
+
+            return true;
+        });
+    }
+
+    public function test_expiry_watch_needs_a_mail_and_is_scheduled_when_set(): void
+    {
+        Notification::fake();
+        Company::query()->create(['name' => 'Empresa'])->sifenCertificates()
+            ->create(['path' => 'a.p12', 'password' => 'x', 'expiration_date' => now()->addDays(5)]);
+
+        (new ExpiryWatchJob)->handle();
+        Notification::assertNothingSent();
+
+        config(['laravel-sifen-py.expiry_watch.mail' => 'a@example.com']);
+        $events = collect(app(Schedule::class)->events());
+        $this->assertTrue($events->contains(fn ($event) => $event->description === ExpiryWatchJob::class));
+    }
+
+    /**
+     * Document of the given owner, status and creation time.
+     */
+    private static function document(int $id, string $number, string $status, ?Company $owner, \DateTimeInterface $createdAt): void
+    {
+        $document = new SifenDocument([
+            'document_type' => 'invoice',
+            'cdc' => str_pad((string) $id, 44, '0', STR_PAD_LEFT),
+            'number' => $number,
+            'status' => $status,
+            'qr_url' => 'https://ekuatia.set.gov.py/consultas-test/qr',
+        ]);
+        $document->documentable()->associate($owner);
+        $document->created_at = $createdAt;
+        $document->save();
     }
 
     public function test_csc_code_is_stored_encrypted(): void
