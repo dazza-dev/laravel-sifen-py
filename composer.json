@@ -1,0 +1,55 @@
+{
+  "name": "dazza-dev/laravel-sifen-py",
+  "description": "Paquete Laravel para facturación electrónica SIFEN (Paraguay).",
+  "keywords": [
+    "sifen",
+    "dnit",
+    "sifen-laravel",
+    "paraguay"
+  ],
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.1",
+    "dazza-dev/sifen-kude": "^1.0",
+    "dazza-dev/sifen-py": "^1.0",
+    "laravel/framework": "^10.0|^11.0|^12.0"
+  },
+  "require-dev": {
+    "larastan/larastan": "^2.0",
+    "laravel/pint": "^1.18",
+    "orchestra/testbench": "^8.27"
+  },
+  "config": {
+    "preferred-install": "dist",
+    "sort-packages": true,
+    "optimize-autoloader": true
+  },
+  "minimum-stability": "stable",
+  "authors": [
+    {
+      "name": "Andres Daza",
+      "email": "adaza90@outlook.com"
+    }
+  ],
+  "autoload": {
+    "psr-4": {
+      "DazzaDev\\LaravelSifenPy\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "DazzaDev\\LaravelSifenPy\\Tests\\": "tests/"
+    }
+  },
+  "extra": {
+    "laravel": {
+      "providers": [
+        "DazzaDev\\LaravelSifenPy\\LaravelSifenPyServiceProvider"
+      ],
+      "aliases": {
+        "LaravelSifenPy": "DazzaDev\\LaravelSifenPy\\Facades\\LaravelSifenPy"
+      }
+    }
+  }
+}
