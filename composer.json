@@ -10,22 +10,34 @@
   "type": "library",
   "license": "MIT",
   "require": {
-    "php": ">=8.1",
-    "dazza-dev/sifen-kude": "^1.0",
-    "dazza-dev/sifen-py": "^1.0",
-    "laravel/framework": "^10.0|^11.0|^12.0"
+    "php": ">=8.2",
+    "dazza-dev/sifen-kude": "dev-main",
+    "dazza-dev/sifen-py": "dev-main",
+    "laravel/framework": "^11.0|^12.0"
   },
   "require-dev": {
-    "larastan/larastan": "^2.0",
+    "larastan/larastan": "^3.0",
     "laravel/pint": "^1.18",
-    "orchestra/testbench": "^8.27"
+    "orchestra/testbench": "^9.0|^10.0"
+  },
+  "repositories": [
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-xml-generator" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-signer" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-sender" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-py" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-kude" }
+  ],
+  "scripts": {
+    "test": "phpunit",
+    "analyse": "phpstan analyse --no-progress"
   },
   "config": {
     "preferred-install": "dist",
     "sort-packages": true,
     "optimize-autoloader": true
   },
-  "minimum-stability": "stable",
+  "minimum-stability": "dev",
+  "prefer-stable": true,
   "authors": [
     {
       "name": "Andres Daza",

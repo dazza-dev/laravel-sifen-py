@@ -1,0 +1,184 @@
+<?php
+
+namespace DazzaDev\LaravelSifenPy\Tests;
+
+use DazzaDev\LaravelSifenPy\Facades\LaravelSifenPy;
+use DazzaDev\LaravelSifenPy\Jobs\CheckBatchJob;
+use DazzaDev\LaravelSifenPy\Models\SifenBatch;
+use DazzaDev\LaravelSifenPy\Models\SifenCsc;
+use DazzaDev\LaravelSifenPy\Models\SifenDocument;
+use DazzaDev\LaravelSifenPy\Models\SifenListing;
+use DazzaDev\LaravelSifenPy\Models\SifenStamp;
+use DazzaDev\LaravelSifenPy\Rules\ExistsInListings;
+use DazzaDev\SifenPy\Results\BatchResult;
+use DazzaDev\SifenPy\Results\DocumentResult;
+use DazzaDev\SifenSender\Responses\BatchResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Validator;
+
+class LaravelSifenPyTest extends TestCase
+{
+    private const CDC = '01800695631001001000000122026120211234567893';
+
+    private const CDC_2 = '01800695631001001000000222026120211234567898';
+
+    /**
+     * SOAP envelope around a SIFEN response body
+     */
+    private static function soap(string $body): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8"?>'
+            .'<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Header/><env:Body>'
+            .$body
+            .'</env:Body></env:Envelope>';
+    }
+
+    /**
+     * Batch result query response with the given code and processed documents
+     */
+    private static function batchResult(string $code, string $results = ''): string
+    {
+        return self::soap(
+            '<rResEnviConsLoteDe xmlns="http://ekuatia.set.gov.py/sifen/xsd"><dFecProc>2026-12-02T10:05:00-03:00</dFecProc>'
+            ."<dCodResLot>{$code}</dCodResLot><dMsgResLot>Mensaje {$code}</dMsgResLot>{$results}</rResEnviConsLoteDe>"
+        );
+    }
+
+    /**
+     * Batch of two documents answered with the given reception code
+     */
+    private static function sentBatch(string $code): BatchResult
+    {
+        return new BatchResult(
+            new BatchResponse('2026-12-02T10:00:00-03:00', $code, 'Lote recibido', '987654321', '10', ''),
+            [
+                new DocumentResult(self::CDC, '001-001-0000001', '<rDE/>', 'https://ekuatia.set.gov.py/consultas-test/qr?Id='.self::CDC),
+                new DocumentResult(self::CDC_2, '001-001-0000002', '<rDE/>', 'https://ekuatia.set.gov.py/consultas-test/qr?Id='.self::CDC_2),
+            ],
+        );
+    }
+
+    public function test_install_command_loads_catalogs_once(): void
+    {
+        $this->artisan('sifen-py:install')->assertSuccessful();
+        $this->artisan('sifen-py:install')->assertSuccessful();
+
+        $this->assertSame(7, SifenListing::query()->where('type', 'tipos-documento')->count());
+        $this->assertSame('Factura electrónica', SifenListing::query()->where('type', 'tipos-documento')->where('code', '1')->value('name'));
+        $this->assertArrayHasKey('department', SifenListing::query()->where('type', 'ciudades')->firstOrFail()->data);
+        $this->assertNull(SifenListing::query()->where('type', 'monedas')->firstOrFail()->data);
+    }
+
+    public function test_exists_in_listings_rule(): void
+    {
+        $this->artisan('sifen-py:install');
+        $rules = ['type' => [new ExistsInListings('tipos-documento')]];
+
+        $this->assertTrue(Validator::make(['type' => 1], $rules)->passes());
+
+        $validator = Validator::make(['type' => 99], $rules);
+        $this->assertTrue($validator->fails());
+        $this->assertStringContainsString('tipos-documento', $validator->errors()->first('type'));
+    }
+
+    public function test_facade_returns_the_configured_client(): void
+    {
+        $this->assertSame(LaravelSifenPy::getClient(), LaravelSifenPy::getClient());
+        $this->assertContains('tipos-documento', LaravelSifenPy::getListings());
+    }
+
+    public function test_received_batch_is_stored_and_checked_until_done(): void
+    {
+        Queue::fake();
+
+        $batch = SifenBatch::fromResult('invoice', self::sentBatch('0300'));
+
+        $this->assertSame(SifenBatch::RECEIVED, $batch->status);
+        $this->assertSame([SifenDocument::SENT, SifenDocument::SENT], $batch->documents()->pluck('status')->all());
+        Queue::assertPushed(CheckBatchJob::class, fn (CheckBatchJob $job) => $job->batchId === $batch->id && $job->delay !== null);
+
+        $transport = new FakeTransport([
+            self::batchResult('0361'),
+            self::batchResult('0362',
+                '<gResProcLote><id>'.self::CDC.'</id><dEstRes>Aprobado</dEstRes><dProtAut>111</dProtAut></gResProcLote>'
+                .'<gResProcLote><id>'.self::CDC_2.'</id><dEstRes>Rechazado</dEstRes>'
+                .'<gResProc><dCodRes>1000</dCodRes><dMsgRes>Error</dMsgRes></gResProc></gResProcLote>'
+            ),
+        ]);
+        LaravelSifenPy::getClient()->setTransport($transport);
+
+        (new CheckBatchJob($batch->id))->handle();
+        $this->assertSame(SifenBatch::PROCESSING, $batch->refresh()->status);
+        Queue::assertPushed(CheckBatchJob::class, 2);
+
+        (new CheckBatchJob($batch->id))->handle();
+        $batch->refresh();
+
+        $this->assertSame(SifenBatch::DONE, $batch->status);
+        $this->assertSame(2, $batch->checks);
+        $this->assertStringContainsString('987654321', $transport->requests[0]);
+
+        $approved = SifenDocument::query()->where('cdc', self::CDC)->firstOrFail();
+        $this->assertSame(SifenDocument::APPROVED, $approved->status);
+        $this->assertSame('111', $approved->authorization_number);
+
+        $rejected = SifenDocument::query()->where('cdc', self::CDC_2)->firstOrFail();
+        $this->assertSame(SifenDocument::REJECTED, $rejected->status);
+        $this->assertSame([['code' => '1000', 'message' => 'Error']], $rejected->messages);
+        Queue::assertPushed(CheckBatchJob::class, 2);
+    }
+
+    public function test_batch_check_stops_after_the_configured_attempts(): void
+    {
+        Queue::fake();
+        config(['laravel-sifen-py.batch_check.attempts' => 1]);
+
+        $batch = SifenBatch::fromResult('invoice', self::sentBatch('0300'));
+        LaravelSifenPy::getClient()->setTransport(new FakeTransport([self::batchResult('0361')]));
+
+        (new CheckBatchJob($batch->id))->handle();
+
+        $this->assertSame(SifenBatch::UNANSWERED, $batch->refresh()->status);
+        Queue::assertPushed(CheckBatchJob::class, 1);
+    }
+
+    public function test_rejected_batch_is_not_checked(): void
+    {
+        Queue::fake();
+
+        $batch = SifenBatch::fromResult('invoice', self::sentBatch('0301'));
+
+        $this->assertSame(SifenBatch::REJECTED, $batch->status);
+        $this->assertSame([SifenDocument::REJECTED, SifenDocument::REJECTED], $batch->documents()->pluck('status')->all());
+        Queue::assertNothingPushed();
+    }
+
+    public function test_stamp_takes_consecutive_numbers(): void
+    {
+        $stamp = SifenStamp::query()->create([
+            'number' => '12345678',
+            'start_date' => '2026-01-01',
+            'establishment' => '001',
+            'emission_point' => '001',
+            'document_type' => 'invoice',
+        ]);
+
+        $this->assertSame(1, $stamp->takeNumber());
+        $this->assertSame(2, $stamp->takeNumber());
+        $this->assertSame(3, $stamp->refresh()->next_number);
+        $this->assertSame(
+            ['number' => '12345678', 'start_date' => '2026-01-01', 'establishment' => '001', 'emission_point' => '001'],
+            $stamp->toDocumentData()
+        );
+    }
+
+    public function test_csc_code_is_stored_encrypted(): void
+    {
+        $csc = SifenCsc::query()->create(['csc_id' => '0001', 'code' => 'ABCD0000000000000000000000000000']);
+
+        $this->assertSame('ABCD0000000000000000000000000000', $csc->refresh()->code);
+        $this->assertNotSame('ABCD0000000000000000000000000000', DB::table('sifen_cscs')->value('code'));
+        $this->assertArrayNotHasKey('code', $csc->toArray());
+    }
+}

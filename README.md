@@ -1,13 +1,143 @@
 # Laravel SIFEN Paraguay 🇵🇾
 
-Paquete Laravel para generar, firmar y enviar documentos electrónicos (Factura, Autofactura, Nota de crédito, Nota de débito y Nota de remisión) al SIFEN de la DNIT (Paraguay).
-
-> En desarrollo.
+Paquete Laravel para generar, firmar y enviar documentos electrónicos (Factura, Autofactura, Nota de crédito, Nota de débito y Nota de remisión) y eventos al SIFEN de la DNIT (Paraguay). Usa [dazza-dev/sifen-py](https://github.com/dazza-dev/sifen-py).
 
 ## Instalar
 
+Mientras los paquetes no tengan versión publicada, se instalan desde GitHub (`dev-main`). Agrega los repositorios al `composer.json` de tu proyecto:
+
+```json
+"repositories": [
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-xml-generator" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-signer" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-sender" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-py" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/sifen-kude" },
+    { "type": "vcs", "url": "https://github.com/dazza-dev/laravel-sifen-py" }
+]
+```
+
 ```bash
-composer require dazza-dev/laravel-sifen-py
+composer require dazza-dev/laravel-sifen-py:dev-main
+```
+
+Requiere Laravel 11 o 12.
+
+## Configurar
+
+```bash
+php artisan vendor:publish --tag="laravel-sifen-py-config"
+```
+
+## Migraciones
+
+```bash
+php artisan vendor:publish --tag="laravel-sifen-py-migrations"
+php artisan migrate
+```
+
+| Tabla | Para qué |
+|---|---|
+| `sifen_certificates` | Ruta del `.p12`, contraseña (cifrada) y vencimiento. Polimórfica (`certificable`) |
+| `sifen_cscs` | IdCSC, CSC (cifrado) y ambiente. Polimórfica (`cscable`) |
+| `sifen_stamps` | Timbrado, inicio de vigencia, establecimiento, punto de expedición, tipo de DE y próximo número. Polimórfica (`stampable`) |
+| `sifen_listings` | Catálogos del SIFEN |
+| `sifen_documents` | CDC, número, estado, número de autorización, mensajes, URL del QR y ruta del XML |
+| `sifen_batches` | Lotes enviados, su estado y las consultas hechas |
+| `sifen_events` | Eventos enviados (cancelación, inutilización, conformidad...) |
+
+## Insertar los catálogos
+
+```bash
+php artisan sifen-py:install
+```
+
+## Variables de entorno
+
+```bash
+SIFEN_TEST=true # true o false
+SIFEN_CERTIFICATE_PATH=ruta_del_certificado.p12
+SIFEN_CERTIFICATE_PASSWORD=clave_del_certificado
+SIFEN_CSC_ID=0001 # en pruebas, si no se configura, se usa el CSC genérico de la Guía de Pruebas
+SIFEN_CSC=ABCD0000000000000000000000000000
+SIFEN_PATH=ruta_donde_se_guardaran_los_archivos
+SIFEN_BATCH_CHECK_DELAY=600 # segundos entre consultas de un lote
+SIFEN_BATCH_CHECK_ATTEMPTS=18 # consultas máximas por lote
+```
+
+## Ejemplos
+
+### Enviar un documento
+
+La estructura de datos está en [dazza-dev/sifen-xml-generator](https://github.com/dazza-dev/sifen-xml-generator).
+
+```php
+use DazzaDev\LaravelSifenPy\Facades\LaravelSifenPy;
+use DazzaDev\LaravelSifenPy\Models\SifenDocument;
+use DazzaDev\LaravelSifenPy\Models\SifenStamp;
+
+$stamp = SifenStamp::where('document_type', 'invoice')->firstOrFail();
+
+$client = LaravelSifenPy::getClient();
+$client->setDocumentType('invoice');
+$client->setDocumentData([
+    ...$documentData,
+    'stamp' => $stamp->toDocumentData(),
+    'number' => $stamp->takeNumber(), // reserva el número con bloqueo, sin duplicados
+]);
+
+$result = $client->sendDocument();
+
+$document = SifenDocument::fromResult('invoice', $result);
+$document->documentable()->associate($invoice)->save();
+```
+
+### Enviar por lotes
+
+```php
+use DazzaDev\LaravelSifenPy\Models\SifenBatch;
+
+$result = $client->sendBatch('invoice', $documents);
+
+$batch = SifenBatch::fromResult('invoice', $result);
+```
+
+`SifenBatch::fromResult()` guarda el lote y sus documentos. Si SIFEN lo recibió, encola `CheckBatchJob`, que consulta el resultado cada `SIFEN_BATCH_CHECK_DELAY` segundos y actualiza el estado de cada documento (`approved`, `approved_with_observations`, `rejected`). El lote queda en `done`, `not_found` o, si se agotan las consultas, `unanswered`.
+
+Necesita un worker de colas (`php artisan queue:work`).
+
+### Eventos
+
+```php
+use DazzaDev\LaravelSifenPy\Models\SifenEvent;
+
+$result = $client->sendEvent('cancellation', ['id' => 1, 'cdc' => $cdc, 'reason' => 'Error en el precio']);
+
+SifenEvent::fromResult('cancellation', '1', $result, $cdc);
+```
+
+### Catálogos
+
+```php
+LaravelSifenPy::getListings();                // ['afectaciones-iva', 'ciudades', ...]
+LaravelSifenPy::getListing('tipos-documento'); // [['code' => 1, 'name' => 'Factura electrónica'], ...]
+```
+
+Validar un código contra la tabla `sifen_listings`:
+
+```php
+use DazzaDev\LaravelSifenPy\Rules\ExistsInListings;
+
+$request->validate([
+    'currency' => ['required', new ExistsInListings('monedas')],
+]);
+```
+
+## Tests
+
+```bash
+composer test
+composer analyse
 ```
 
 ## Contribuciones
