@@ -20,6 +20,7 @@ return new class extends Migration
             $table->string('message')->nullable();
             $table->unsignedSmallInteger('checks')->default(0);
             $table->timestamp('checked_at')->nullable();
+            $table->nullableMorphs('batchable');
             $table->timestamps();
         });
 

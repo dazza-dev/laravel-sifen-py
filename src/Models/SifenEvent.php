@@ -27,13 +27,13 @@ class SifenEvent extends Model
     ];
 
     /**
-     * Store a sent event with the result of its first processed item.
+     * Store a sent event with the result of its first processed item, owned by the issuer when given.
      */
-    public static function fromResult(string $eventType, string $eventId, EventResult $result, ?string $cdc = null): self
+    public static function fromResult(string $eventType, string $eventId, EventResult $result, ?string $cdc = null, ?Model $owner = null): self
     {
         $processed = $result->response->results[0] ?? null;
 
-        return self::create([
+        $event = new self([
             'event_type' => $eventType,
             'event_id' => $eventId,
             'cdc' => $cdc,
@@ -41,6 +41,10 @@ class SifenEvent extends Model
             'messages' => $processed?->messages,
             'xml_path' => $result->path,
         ]);
+        $event->eventable()->associate($owner);
+        $event->save();
+
+        return $event;
     }
 
     /**

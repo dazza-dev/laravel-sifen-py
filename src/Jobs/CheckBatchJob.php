@@ -12,7 +12,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Query a batch result in SIFEN and update its documents, checking again later while it is still processing.
+ * Query a batch result in SIFEN with its issuer's client and update its documents, checking again later while it is still processing.
  */
 class CheckBatchJob implements ShouldQueue
 {
@@ -31,7 +31,9 @@ class CheckBatchJob implements ShouldQueue
             return;
         }
 
-        $response = LaravelSifenPy::getClient()->searchBatch((string) $batch->batch_number);
+        $owner = $batch->batchable;
+        $client = $owner && method_exists($owner, 'sifenClient') ? $owner->sifenClient() : LaravelSifenPy::getClient();
+        $response = $client->searchBatch((string) $batch->batch_number);
 
         $batch->fill([
             'code' => $response->code,

@@ -6,6 +6,7 @@ use DazzaDev\LaravelSifenPy\Jobs\CheckBatchJob;
 use DazzaDev\SifenPy\Results\BatchResult;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class SifenBatch extends Model
 {
@@ -33,25 +34,29 @@ class SifenBatch extends Model
         'message',
         'checks',
         'checked_at',
+        'batchable_id',
+        'batchable_type',
     ];
 
     /**
-     * Store a sent batch with its documents and schedule its first result check when SIFEN received it.
+     * Store a sent batch with its documents, owned by the issuer when given, and schedule its first result check when SIFEN received it.
      */
-    public static function fromResult(string $documentType, BatchResult $result): self
+    public static function fromResult(string $documentType, BatchResult $result, ?Model $owner = null): self
     {
         $received = $result->response->isReceived();
 
-        $batch = self::create([
+        $batch = new self([
             'document_type' => $documentType,
             'batch_number' => $result->response->batchNumber,
             'status' => $received ? self::RECEIVED : self::REJECTED,
             'code' => $result->response->code,
             'message' => $result->response->message,
         ]);
+        $batch->batchable()->associate($owner);
+        $batch->save();
 
         foreach ($result->documents as $document) {
-            SifenDocument::fromResult($documentType, $document, $batch)
+            SifenDocument::fromResult($documentType, $document, $batch, $owner)
                 ->update($received ? [] : ['status' => SifenDocument::REJECTED]);
         }
 
@@ -70,5 +75,15 @@ class SifenBatch extends Model
     public function documents(): HasMany
     {
         return $this->hasMany(SifenDocument::class);
+    }
+
+    /**
+     * Issuer that sent the batch.
+     *
+     * @return MorphTo<Model, $this>
+     */
+    public function batchable(): MorphTo
+    {
+        return $this->morphTo();
     }
 }

@@ -10,6 +10,7 @@ use DazzaDev\LaravelSifenPy\Models\SifenDocument;
 use DazzaDev\LaravelSifenPy\Models\SifenListing;
 use DazzaDev\LaravelSifenPy\Models\SifenStamp;
 use DazzaDev\LaravelSifenPy\Rules\ExistsInListings;
+use DazzaDev\SifenPy\Exceptions\ClientException;
 use DazzaDev\SifenPy\Results\BatchResult;
 use DazzaDev\SifenPy\Results\DocumentResult;
 use DazzaDev\SifenSender\Responses\BatchResponse;
@@ -171,6 +172,36 @@ class LaravelSifenPyTest extends TestCase
             ['number' => '12345678', 'start_date' => '2026-01-01', 'establishment' => '001', 'emission_point' => '001'],
             $stamp->toDocumentData()
         );
+    }
+
+    public function test_batch_owned_by_an_issuer_is_checked_with_its_own_client(): void
+    {
+        Queue::fake();
+        $company = Company::query()->create(['name' => 'Empresa']);
+        LaravelSifenPy::getClient()->setTransport(new FakeTransport([self::batchResult('0362')]));
+
+        $batch = SifenBatch::fromResult('invoice', self::sentBatch('0300'), $company);
+
+        $this->assertTrue($batch->batchable->is($company));
+        $this->assertSame(2, $company->sifenDocuments()->count());
+        $this->assertSame(1, $company->sifenBatches()->count());
+
+        $this->expectException(ClientException::class);
+        (new CheckBatchJob($batch->id))->handle();
+    }
+
+    public function test_issuer_client_uses_its_csc_environment(): void
+    {
+        $company = Company::query()->create(['name' => 'Empresa']);
+        $company->sifenCscs()->create(['csc_id' => '0001', 'code' => 'ABCD0000000000000000000000000000', 'test' => false]);
+        $company->sifenStamps()->create([
+            'number' => '12345678', 'start_date' => '2026-01-01', 'establishment' => '001',
+            'emission_point' => '001', 'document_type' => 'invoice',
+        ]);
+
+        $this->assertNotSame(LaravelSifenPy::getClient(), $company->sifenClient());
+        $this->assertFalse((new \ReflectionProperty($company->sifenClient(), 'environment'))->getValue($company->sifenClient())->isTest());
+        $this->assertSame(1, $company->sifenStamps()->count());
     }
 
     public function test_csc_code_is_stored_encrypted(): void

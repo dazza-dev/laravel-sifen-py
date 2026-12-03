@@ -42,11 +42,11 @@ class SifenDocument extends Model
     ];
 
     /**
-     * Store a generated or sent document, linked to its batch when it was sent in one.
+     * Store a generated or sent document, linked to its batch and issuer when given.
      */
-    public static function fromResult(string $documentType, DocumentResult $result, ?SifenBatch $batch = null): self
+    public static function fromResult(string $documentType, DocumentResult $result, ?SifenBatch $batch = null, ?Model $owner = null): self
     {
-        return self::create([
+        $document = new self([
             'document_type' => $documentType,
             'cdc' => $result->cdc,
             'number' => $result->number,
@@ -57,6 +57,10 @@ class SifenDocument extends Model
             'xml_path' => $result->path,
             'sifen_batch_id' => $batch?->id,
         ]);
+        $document->documentable()->associate($owner);
+        $document->save();
+
+        return $document;
     }
 
     /**
